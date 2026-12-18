@@ -1,0 +1,14 @@
+# "Orchestration" environment: Snakemake only. The analysis tools live in
+# separate environments (envs/*.yaml) that Snakemake creates when run with --use-conda.
+name: shotgun-mg
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - snakemake-minimal>=9,<10
+  - conda>=24.7.1        # Snakemake uses conda to build the tool envs
+  - pandas
+  - pyyaml
+  - wget
+  - pigz

@@ -1,0 +1,82 @@
+# =====================================================================
+#  Shotgun metagenomics pipeline configuration (MetaPhlAn 4 + HUMAnN 4)
+#  Relative paths are resolved from the directory you run the command in.
+# =====================================================================
+
+# Sample sheet: columns sample, fq1, fq2 (leave fq2 empty for single-end)
+samples: config/samples.tsv
+
+# Output directory
+outdir: results
+
+# ---------------------------------------------------------------------
+#  Databases (download with: shotgun-mg databases)
+# ---------------------------------------------------------------------
+databases:
+  # MetaPhlAn database directory (bowtie2 index + .pkl)
+  metaphlan_dir: databases/metaphlan
+
+  # MetaPhlAn database used for the taxonomic profiles.
+  #   "latest" = newest downloaded release (as listed in databases/metaphlan/mpa_latest);
+  #   for MetaPhlAn 4.3 this is mpa_vJan26_CHOCOPhlAnSGB_202611.
+  metaphlan_index_taxonomy: latest
+
+  # MetaPhlAn database required by HUMAnN 4 (ChocoPhlAn v4_alpha is built
+  # on the SGBs of this release). Do NOT change unless HUMAnN changes its requirement.
+  metaphlan_index_humann: mpa_vOct22_CHOCOPhlAnSGB_202403
+
+  # Database HUMAnN 4
+  chocophlan: databases/humann/chocophlan
+  uniref: databases/humann/uniref
+  utility_mapping: databases/humann/utility_mapping
+
+  # Bowtie2 index of the host genome: either a directory containing *.bt2 files
+  # (the prefix is detected automatically) or a full prefix (e.g. /db/GRCh38/GRCh38).
+  # Default: human hg38 + decoys (the index KneadData uses).
+  host_index: databases/host/human
+
+# ---------------------------------------------------------------------
+#  Enable/disable steps
+# ---------------------------------------------------------------------
+steps:
+  host_removal: true     # false for samples without a host (environmental: water, soil...)
+  humann: true           # false if you only need taxonomic profiles
+
+# ---------------------------------------------------------------------
+#  Threads per step
+# ---------------------------------------------------------------------
+threads:
+  fastp: 8
+  host_removal: 16
+  metaphlan: 16
+  humann: 32
+
+# ---------------------------------------------------------------------
+#  Tool parameters
+# ---------------------------------------------------------------------
+fastp:
+  # Auto-detect adapters, trim low-quality ends, drop reads < 60 bp, deduplicate
+  extra: "--detect_adapter_for_pe --cut_front --cut_tail --cut_mean_quality 20 --length_required 60 --dedup"
+
+host_removal:
+  extra: "--very-sensitive"
+
+metaphlan:
+  # Any extra arguments, e.g. "--profile_vsc" (viruses), "--stat_q 0.1"
+  extra: ""
+  # Also convert the merged table to GTDB taxonomy
+  gtdb: true
+
+humann:
+  extra: ""
+  # Delete the (very large) intermediate files after each sample finishes
+  remove_temp_output: true
+  # Functional groups to regroup gene families into (needs the "full" utility_mapping)
+  #   uniref90_rxn is always available; uniref90_ko, uniref90_go, uniref90_level4ec,
+  #   uniref90_pfam, uniref90_eggnog become available with the full mapping download.
+  regroup:
+    - uniref90_rxn
+    - uniref90_ko
+    - uniref90_level4ec
+  # Normalization: cpm or relab
+  normalization: cpm

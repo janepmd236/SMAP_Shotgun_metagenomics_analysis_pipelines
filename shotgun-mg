@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# =====================================================================
+#  shotgun-mg - main command of the pipeline
+# =====================================================================
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+    DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+PIPELINE_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+SNAKEFILE="$PIPELINE_DIR/workflow/Snakefile"
+# Tool envs are stored in one place and reused across projects
+CONDA_PREFIX_DIR="${SHOTGUN_MG_CONDA_DIR:-$PIPELINE_DIR/.conda-envs}"
+
+usage() {
+    cat <<USAGE
+Usage: shotgun-mg <command> [options]
+
+Commands:
+  init  [dir]              Create a project directory with template config/config.yaml and config/samples.tsv
+  samplesheet <fastq_dir> [-o config/samples.tsv]
+                           Build the sample sheet from *_R1*/_R2* (or _1/_2) files
+  databases [options]      Download databases (see: shotgun-mg databases --help)
+  run   [options]          Run the pipeline. Options:
+          -c FILE   config file (default: config/config.yaml)
+          -j N      maximum number of CPUs (default: all)
+          -n        dry-run: only print the steps that would run
+          ...       any other argument is passed straight to snakemake
+  envs                     Pre-build the tool conda environments
+  versions                 Print tool versions
+  update                   Update the pipeline (git pull) and rebuild envs
+USAGE
+}
+
+snake() {
+    snakemake -s "$SNAKEFILE" --use-conda --conda-prefix "$CONDA_PREFIX_DIR" \
+        --conda-frontend conda "$@"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+    init)
+        dest="${1:-.}"
+        mkdir -p "$dest/config"
+        for f in config.yaml samples.tsv; do
+            if [[ -e "$dest/config/$f" ]]; then
+                echo "Skipped (already exists): $dest/config/$f"
+            else
+                cp "$PIPELINE_DIR/config/$f" "$dest/config/$f"
+                echo "Created: $dest/config/$f"
+            fi
+        done
+        ;;
+    samplesheet)
+        python "$PIPELINE_DIR/workflow/scripts/make_samplesheet.py" "$@"
+        ;;
+    databases)
+        bash "$PIPELINE_DIR/scripts/download_databases.sh" "$@"
+        ;;
+    run)
+        cfg="config/config.yaml"; jobs="all"; extra=()
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                -c|--config) cfg="$2"; shift 2 ;;
+                -j|--cores) jobs="$2"; shift 2 ;;
+                -n|--dry-run) extra+=("-n"); shift ;;
+                *) extra+=("$1"); shift ;;
+            esac
+        done
+        [[ -f "$cfg" ]] || { echo "Config file not found: $cfg (run 'shotgun-mg init' first)" >&2; exit 1; }
+        snake --configfile "$cfg" --cores "$jobs" --rerun-incomplete --printshellcmds "${extra[@]}"
+        ;;
+    envs)
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        mkdir -p "$tmp/config"
+        printf 'sample\tfq1\tfq2\nX\t%s\t%s\n' "$tmp/x_R1.fq.gz" "$tmp/x_R2.fq.gz" > "$tmp/config/samples.tsv"
+        touch "$tmp/x_R1.fq.gz" "$tmp/x_R2.fq.gz"
+        sed -e "s#samples: .*#samples: $tmp/config/samples.tsv#" \
+            -e "s#host_removal: true#host_removal: false#" \
+            -e "s#metaphlan_index_taxonomy: latest#metaphlan_index_taxonomy: mpa_vOct22_CHOCOPhlAnSGB_202403#" \
+            "$PIPELINE_DIR/config/config.yaml" > "$tmp/config/config.yaml"
+        (cd "$tmp" && snake --configfile config/config.yaml --conda-create-envs-only --cores 1)
+        echo ">> Tool environments are in: $CONDA_PREFIX_DIR"
+        ;;
+    versions)
+        echo "pipeline : $(git -C "$PIPELINE_DIR" describe --tags --always 2>/dev/null || echo unknown)"
+        echo "snakemake: $(snakemake --version)"
+        find_env() {  # find the tool env that contains executable $1
+            local d
+            for d in "$CONDA_PREFIX_DIR"/*_/; do
+                [[ -x "${d}bin/$1" ]] && { echo "${d%/}"; return 0; }
+            done
+            return 1
+        }
+        if h=$(find_env fastp); then
+            echo "fastp    : $("$h/bin/fastp" --version 2>&1 | tail -1)"
+            echo "bowtie2  : $("$h/bin/bowtie2" --version 2>&1 | head -1 | awk '{print $NF}')"
+        else echo "env qc       : not built yet (run: shotgun-mg envs)"; fi
+        if h=$(find_env humann); then
+            echo "metaphlan: $("$h/bin/metaphlan" --version 2>&1 | grep -i 'version' | head -1)"
+            echo "humann   : $("$h/bin/humann" --version 2>&1 | tail -1)"
+            echo "diamond  : $("$h/bin/diamond" version 2>&1 | tail -1)"
+        else echo "env biobakery: not built yet (run: shotgun-mg envs)"; fi
+        if h=$(find_env multiqc); then
+            echo "multiqc  : $("$h/bin/multiqc" --version 2>&1 | tail -1)"
+        else echo "env report   : not built yet (run: shotgun-mg envs)"; fi
+        ;;
+    update)
+        git -C "$PIPELINE_DIR" pull --ff-only
+        bash "$PIPELINE_DIR/shotgun-mg" envs
+        ;;
+    -h|--help|help|"") usage ;;
+    *) echo "Unknown command: $cmd" >&2; usage; exit 1 ;;
+esac

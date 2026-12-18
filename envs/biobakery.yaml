@@ -1,0 +1,22 @@
+# MetaPhlAn 4 (latest release on bioconda) + HUMAnN 4.
+#
+# HUMAnN 4 is not yet on PyPI/bioconda (both still stop at 3.9), so it is
+# installed with pip from the GitHub source, pinned to a specific commit so
+# every install yields the same version. To change the HUMAnN 4 version, edit
+# the commit in the pip line below.
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - metaphlan=4.3
+  - bowtie2>=2.5
+  - diamond>=2.1
+  - glpk
+  - packaging
+  - setuptools<81
+  - git
+  - pip
+  - pip:
+      # biobakery/humann - HUMAnN v4.0.0.alpha.2 (master branch, 2026-07-10)
+      - git+https://github.com/biobakery/humann.git@e07b3a34d0b94c09a8ac5d28ff95009611178be2

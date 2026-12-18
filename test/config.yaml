@@ -1,0 +1,27 @@
+# Test configuration (dry-run in CI): fake databases in test/run/db
+samples: test/samples.tsv
+outdir: test/run/results
+databases:
+  metaphlan_dir: test/run/db/metaphlan
+  metaphlan_index_taxonomy: latest
+  metaphlan_index_humann: mpa_vOct22_CHOCOPhlAnSGB_202403
+  chocophlan: test/run/db/humann/chocophlan
+  uniref: test/run/db/humann/uniref
+  utility_mapping: test/run/db/humann/utility_mapping
+  host_index: test/run/db/host/human
+steps:
+  host_removal: true
+  humann: true
+threads: {fastp: 2, host_removal: 2, metaphlan: 2, humann: 2}
+fastp:
+  extra: "--detect_adapter_for_pe --length_required 30"
+host_removal:
+  extra: "--very-sensitive"
+metaphlan:
+  extra: ""
+  gtdb: true
+humann:
+  extra: ""
+  remove_temp_output: true
+  regroup: [uniref90_rxn, uniref90_ko]
+  normalization: cpm

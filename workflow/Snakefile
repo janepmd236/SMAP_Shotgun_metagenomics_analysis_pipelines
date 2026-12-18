@@ -1,0 +1,139 @@
+# =====================================================================
+#  Shotgun metagenomics pipeline
+#  fastp -> host removal (bowtie2) -> MetaPhlAn 4 -> HUMAnN 4 -> merged tables
+# =====================================================================
+import os
+import glob
+import pandas as pd
+
+from snakemake.utils import min_version
+
+min_version("9.0")
+
+
+if not config:
+    raise ValueError(
+        "No configuration given. Run: shotgun-mg run -c config/config.yaml "
+        "(or snakemake --configfile config/config.yaml ...)"
+    )
+
+
+PIPELINE_DIR = os.path.abspath(os.path.join(workflow.basedir, ".."))
+OUT = config["outdir"].rstrip("/")
+DB = config["databases"]
+STEPS = config["steps"]
+THREADS = config["threads"]
+
+
+def env(name):
+    return os.path.join(PIPELINE_DIR, "envs", f"{name}.yaml")
+
+
+# ---------------------------------------------------------------------
+#  Sample sheet
+# ---------------------------------------------------------------------
+SAMPLES_DF = pd.read_csv(
+    config["samples"], sep="\t", dtype=str, comment="#"
+).fillna("")
+SAMPLES_DF.columns = [c.strip() for c in SAMPLES_DF.columns]
+for col in ("sample", "fq1"):
+    if col not in SAMPLES_DF.columns:
+        raise ValueError(f"Sample sheet {config['samples']} is missing column '{col}'")
+if "fq2" not in SAMPLES_DF.columns:
+    SAMPLES_DF["fq2"] = ""
+SAMPLES_DF["sample"] = SAMPLES_DF["sample"].str.strip()
+if SAMPLES_DF["sample"].duplicated().any():
+    dups = SAMPLES_DF.loc[SAMPLES_DF["sample"].duplicated(), "sample"].tolist()
+    raise ValueError(f"Duplicate sample names: {dups}")
+SAMPLES_DF = SAMPLES_DF.set_index("sample", drop=False)
+SAMPLES = SAMPLES_DF["sample"].tolist()
+
+
+def is_paired(sample):
+    return SAMPLES_DF.loc[sample, "fq2"].strip() != ""
+
+
+def raw_reads(wc):
+    row = SAMPLES_DF.loc[wc.sample]
+    return [row["fq1"], row["fq2"]] if is_paired(wc.sample) else [row["fq1"]]
+
+
+wildcard_constraints:
+    sample="|".join(map(lambda s: s.replace(".", r"\."), SAMPLES)) or "NONE",
+
+
+# ---------------------------------------------------------------------
+#  Database helpers
+# ---------------------------------------------------------------------
+def resolve_mpa_index(index):
+    """'latest' -> database name read from the mpa_latest file in the database directory."""
+    if index != "latest":
+        return index
+    latest = os.path.join(DB["metaphlan_dir"], "mpa_latest")
+    if not os.path.exists(latest):
+        raise ValueError(
+            f"{latest} not found. Download the databases first: "
+            "shotgun-mg databases --metaphlan -d databases"
+        )
+    with open(latest) as fh:
+        names = [l.strip() for l in fh if l.strip() and not l.startswith("#")]
+    return names[0]
+
+
+def resolve_host_index(path):
+    """Accept either a directory containing *.bt2 files or a bowtie2 prefix."""
+    if os.path.isdir(path):
+        hits = sorted(
+            glob.glob(os.path.join(path, "*.1.bt2"))
+            + glob.glob(os.path.join(path, "*.1.bt2l"))
+        )
+        hits = [h for h in hits if ".rev." not in h]
+        if not hits:
+            raise ValueError(f"No bowtie2 index (*.1.bt2) found in {path}")
+        return hits[0].rsplit(".1.bt2", 1)[0]
+    return path
+
+
+MPA_TAX = resolve_mpa_index(DB["metaphlan_index_taxonomy"])
+MPA_HUMANN = DB["metaphlan_index_humann"]
+# If both databases are the same, MetaPhlAn runs only once.
+SEPARATE_TAX_RUN = MPA_TAX != MPA_HUMANN
+HOST_INDEX = resolve_host_index(DB["host_index"]) if STEPS["host_removal"] else ""
+
+
+# ---------------------------------------------------------------------
+#  Final outputs
+# ---------------------------------------------------------------------
+def final_outputs():
+    files = [
+        f"{OUT}/04_taxonomy/merged_abundance_table.tsv",
+        f"{OUT}/04_taxonomy/merged_abundance_table_species.tsv",
+        f"{OUT}/04_taxonomy/merged_read_counts_species.tsv",
+        f"{OUT}/00_reports/multiqc_report.html",
+        f"{OUT}/00_reports/read_counts.tsv",
+    ]
+    if config["metaphlan"].get("gtdb", False):
+        files.append(f"{OUT}/04_taxonomy/merged_abundance_table_gtdb.tsv")
+    if STEPS["humann"]:
+        norm = config["humann"]["normalization"]
+        for t in ("genefamilies", "reactions", "pathabundance"):
+            files += [
+                f"{OUT}/06_function/{t}.tsv",
+                f"{OUT}/06_function/{t}_{norm}.tsv",
+                f"{OUT}/06_function/{t}_{norm}_unstratified.tsv",
+                f"{OUT}/06_function/{t}_{norm}_stratified.tsv",
+            ]
+        for g in config["humann"].get("regroup", []):
+            files.append(f"{OUT}/06_function/genefamilies_{g}_{norm}_named.tsv")
+    return files
+
+
+rule all:
+    input:
+        final_outputs(),
+
+
+include: "rules/qc.smk"
+include: "rules/taxonomy.smk"
+include: "rules/function.smk"
+include: "rules/report.smk"

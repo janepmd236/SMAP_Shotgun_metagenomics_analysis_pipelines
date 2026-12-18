@@ -1,0 +1,9 @@
+.snakemake/
+.conda-envs/
+results/
+databases/
+data/
+*.pyc
+__pycache__/
+test/run/
+test/data/

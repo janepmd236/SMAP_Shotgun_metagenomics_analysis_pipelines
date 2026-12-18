@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-and-dryrun:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: envs/snakemake.yaml
+          environment-name: shotgun-mg
+          cache-environment: true
+      - name: Shell syntax
+        run: for f in install.sh shotgun-mg scripts/*.sh test/*.sh; do bash -n "$f" || exit 1; done
+      - name: Fake databases
+        run: bash test/setup_fake_db.sh
+      - name: Snakemake lint (warnings only)
+        continue-on-error: true
+        run: snakemake -s workflow/Snakefile --configfile test/config.yaml --lint
+      - name: Dry-run
+        run: bash shotgun-mg run -c test/config.yaml -n
+
+  functional-test:
+    runs-on: ubuntu-latest
+    needs: lint-and-dryrun
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: envs/snakemake.yaml
+          environment-name: shotgun-mg
+          cache-environment: true
+      - name: Cache tool environments
+        uses: actions/cache@v4
+        with:
+          path: .conda-envs
+          key: conda-envs-${{ hashFiles('envs/qc.yaml', 'envs/biobakery.yaml', 'envs/report.yaml') }}
+      - name: Build tool environments
+        run: |
+          conda config --set channel_priority strict
+          bash shotgun-mg envs
+          bash shotgun-mg versions
+      - name: End-to-end test (HUMAnN demo databases)
+        run: bash test/functional_test.sh

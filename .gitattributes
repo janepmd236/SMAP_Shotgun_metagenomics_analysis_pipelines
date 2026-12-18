@@ -1,0 +1,8 @@
+# Keep Unix line endings for scripts, even when edited on Windows
+*.sh        text eol=lf
+*.py        text eol=lf
+*.smk       text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+shotgun-mg  text eol=lf
+Snakefile   text eol=lf
